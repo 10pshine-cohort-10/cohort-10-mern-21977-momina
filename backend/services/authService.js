@@ -1,0 +1,117 @@
+const crypto = require('crypto');
+const { pool } = require('../config/db');
+const logger = require('../config/logger');
+
+const TOKEN_SECRET = process.env.AUTH_SECRET || 'dev-notes-secret-change-in-env';
+
+const hashPassword = (password) => {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+};
+
+const verifyPassword = (password, storedHash) => {
+  const [salt, key] = String(storedHash || '').split(':');
+  if (!salt || !key) return false;
+  const derivedBuffer = crypto.scryptSync(password, salt, 64);
+  const keyBuffer = Buffer.from(key, 'hex');
+  if (derivedBuffer.length !== keyBuffer.length) return false;
+  return crypto.timingSafeEqual(derivedBuffer, keyBuffer);
+};
+
+const signToken = (payload) => {
+  const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', TOKEN_SECRET)
+    .update(encodedPayload)
+    .digest('base64url');
+  return `${encodedPayload}.${signature}`;
+};
+
+const verifyToken = (token) => {
+  const [encodedPayload, signature] = String(token || '').split('.');
+  if (!encodedPayload || !signature) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', TOKEN_SECRET)
+    .update(encodedPayload)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(signature);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  const parsed = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8'));
+  if (parsed.exp && Date.now() > parsed.exp) return null;
+  return parsed;
+};
+
+const registerUser = async ({ name, email, password }) => {
+  const normalizedEmail = String(email).trim().toLowerCase();
+
+  const [existing] = await pool.execute(
+    'SELECT id FROM users WHERE email = ?',
+    [normalizedEmail]
+  );
+
+  if (existing.length > 0) {
+    const err = new Error('Email already registered');
+    err.statusCode = 409;
+    throw err;
+  }
+
+  const passwordHash = hashPassword(password);
+  const [result] = await pool.execute(
+    'INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)',
+    [String(name).trim(), normalizedEmail, passwordHash]
+  );
+
+  const user = {
+    id: result.insertId,
+    name: String(name).trim(),
+    email: normalizedEmail,
+  };
+
+  logger.info({ userId: user.id, email: user.email }, 'New user registered');
+  const token = signToken({ userId: user.id, email: user.email, exp: Date.now() + 24 * 60 * 60 * 1000 });
+  return { user, token };
+};
+
+const loginUser = async ({ email, password }) => {
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const [rows] = await pool.execute(
+    'SELECT id, name, email, password_hash FROM users WHERE email = ?',
+    [normalizedEmail]
+  );
+
+  const userRow = rows[0];
+  if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+    const err = new Error('Invalid email or password');
+    err.statusCode = 401;
+    throw err;
+  }
+
+  logger.info({ userId: userRow.id }, 'User logged in');
+  const token = signToken({
+    userId: userRow.id,
+    email: userRow.email,
+    exp: Date.now() + 24 * 60 * 60 * 1000,
+  });
+
+  return {
+    user: {
+      id: userRow.id,
+      name: userRow.name,
+      email: userRow.email,
+    },
+    token,
+  };
+};
+
+module.exports = {
+  registerUser,
+  loginUser,
+  verifyToken,
+};

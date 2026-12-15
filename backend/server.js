@@ -4,6 +4,8 @@ const cors = require('cors');
 const pinoHttp = require('pino-http');
 const logger = require('./config/logger');
 const errorHandler = require('./middleware/errorHandler');
+const notesRoutes = require('./routes/notesRoutes');
+const authRoutes = require('./routes/authRoutes');
 
 const app = express();
 const port = Number(process.env.PORT) || 5000;
@@ -28,6 +30,9 @@ app.get('/api/health', (req, res) => {
     status: 'ok',
   });
 });
+
+app.use('/api/notes', notesRoutes);
+app.use('/api/auth', authRoutes);
 
 app.use((req, res) => {
   res.status(404).json({
