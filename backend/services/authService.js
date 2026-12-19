@@ -2,7 +2,15 @@ const crypto = require('crypto');
 const { pool } = require('../config/db');
 const logger = require('../config/logger');
 
-const TOKEN_SECRET = process.env.AUTH_SECRET || 'dev-notes-secret-change-in-env';
+const getTokenSecret = () => {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || !String(secret).trim()) {
+    const err = new Error('AUTH_SECRET environment variable is required');
+    err.statusCode = 500;
+    throw err;
+  }
+  return String(secret);
+};
 
 const hashPassword = (password) => {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -20,20 +28,22 @@ const verifyPassword = (password, storedHash) => {
 };
 
 const signToken = (payload) => {
+  const secret = getTokenSecret();
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto
-    .createHmac('sha256', TOKEN_SECRET)
+    .createHmac('sha256', secret)
     .update(encodedPayload)
     .digest('base64url');
   return `${encodedPayload}.${signature}`;
 };
 
 const verifyToken = (token) => {
+  const secret = getTokenSecret();
   const [encodedPayload, signature] = String(token || '').split('.');
   if (!encodedPayload || !signature) return null;
 
   const expectedSig = crypto
-    .createHmac('sha256', TOKEN_SECRET)
+    .createHmac('sha256', secret)
     .update(encodedPayload)
     .digest('base64url');
 
@@ -49,6 +59,7 @@ const verifyToken = (token) => {
 };
 
 const registerUser = async ({ name, email, password }) => {
+  const normalizedName = String(name).trim();
   const normalizedEmail = String(email).trim().toLowerCase();
 
   const [existing] = await pool.execute(
@@ -65,17 +76,21 @@ const registerUser = async ({ name, email, password }) => {
   const passwordHash = hashPassword(password);
   const [result] = await pool.execute(
     'INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)',
-    [String(name).trim(), normalizedEmail, passwordHash]
+    [normalizedName, normalizedEmail, passwordHash]
   );
 
   const user = {
     id: result.insertId,
-    name: String(name).trim(),
+    name: normalizedName,
     email: normalizedEmail,
   };
 
   logger.info({ userId: user.id, email: user.email }, 'New user registered');
-  const token = signToken({ userId: user.id, email: user.email, exp: Date.now() + 24 * 60 * 60 * 1000 });
+  const token = signToken({
+    userId: user.id,
+    email: user.email,
+    exp: Date.now() + 24 * 60 * 60 * 1000,
+  });
   return { user, token };
 };
 

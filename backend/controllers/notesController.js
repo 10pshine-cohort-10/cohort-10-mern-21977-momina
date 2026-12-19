@@ -1,32 +1,50 @@
 const notesService = require('../services/notesService');
 
-const resolveUserId = (req) => {
-  const rawUserId = req.query.userId || req.query.user_id || req.body.userId || req.body.user_id;
-  const userId = Number(rawUserId);
-  if (!rawUserId || Number.isNaN(userId) || userId <= 0) {
-    const err = new Error('Valid userId is required');
-    err.statusCode = 400;
+const getAuthenticatedUserId = (req) => {
+  const userId = Number(req.user?.userId);
+  if (!Number.isInteger(userId) || userId <= 0) {
+    const err = new Error('Unauthorized');
+    err.statusCode = 401;
     throw err;
   }
   return userId;
 };
 
+const parseNoteId = (rawId) => {
+  const noteId = Number(rawId);
+  if (!Number.isInteger(noteId) || noteId <= 0) {
+    const err = new Error('Valid note id is required');
+    err.statusCode = 400;
+    throw err;
+  }
+  return noteId;
+};
+
 const createNoteHandler = async (req, res, next) => {
   try {
-    const userId = resolveUserId(req);
-    const { title, content, is_pinned, isPinned } = req.body;
+    const userId = getAuthenticatedUserId(req);
+    const body = req.body || {};
 
-    if (!title || !content) {
+    if (typeof body.title !== 'string' || typeof body.content !== 'string') {
       const err = new Error('title and content are required');
       err.statusCode = 400;
       throw err;
     }
 
+    const title = body.title.trim();
+    const content = body.content.trim();
+    if (!title || !content) {
+      const err = new Error('title and content cannot be empty');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const rawPinned = body.is_pinned !== undefined ? body.is_pinned : body.isPinned;
     const note = await notesService.createNote({
       userId,
-      title: String(title).trim(),
-      content: String(content),
-      isPinned: is_pinned !== undefined ? is_pinned : isPinned,
+      title,
+      content: body.content,
+      isPinned: rawPinned,
     });
 
     res.status(201).json({ success: true, data: note });
@@ -37,7 +55,7 @@ const createNoteHandler = async (req, res, next) => {
 
 const getNotesHandler = async (req, res, next) => {
   try {
-    const userId = resolveUserId(req);
+    const userId = getAuthenticatedUserId(req);
     const notes = await notesService.getNotesByUser(userId);
     res.status(200).json({ success: true, data: notes });
   } catch (err) {
@@ -47,13 +65,8 @@ const getNotesHandler = async (req, res, next) => {
 
 const getNoteByIdHandler = async (req, res, next) => {
   try {
-    const userId = resolveUserId(req);
-    const noteId = Number(req.params.id);
-    if (Number.isNaN(noteId) || noteId <= 0) {
-      const err = new Error('Valid note id is required');
-      err.statusCode = 400;
-      throw err;
-    }
+    const userId = getAuthenticatedUserId(req);
+    const noteId = parseNoteId(req.params.id);
 
     const note = await notesService.getNoteById(noteId, userId);
     if (!note) {
@@ -70,15 +83,42 @@ const getNoteByIdHandler = async (req, res, next) => {
 
 const updateNoteHandler = async (req, res, next) => {
   try {
-    const userId = resolveUserId(req);
-    const noteId = Number(req.params.id);
-    if (Number.isNaN(noteId) || noteId <= 0) {
-      const err = new Error('Valid note id is required');
+    const userId = getAuthenticatedUserId(req);
+    const noteId = parseNoteId(req.params.id);
+    const body = req.body || {};
+
+    const updates = {};
+
+    if (body.title !== undefined) {
+      if (typeof body.title !== 'string' || !body.title.trim()) {
+        const err = new Error('title must be a non-empty string');
+        err.statusCode = 400;
+        throw err;
+      }
+      updates.title = body.title.trim();
+    }
+
+    if (body.content !== undefined) {
+      if (typeof body.content !== 'string' || !body.content.trim()) {
+        const err = new Error('content must be a non-empty string');
+        err.statusCode = 400;
+        throw err;
+      }
+      updates.content = body.content;
+    }
+
+    const rawPinned = body.is_pinned !== undefined ? body.is_pinned : body.isPinned;
+    if (rawPinned !== undefined) {
+      updates.isPinned = Boolean(rawPinned);
+    }
+
+    if (Object.keys(updates).length === 0) {
+      const err = new Error('At least one field (title, content, is_pinned) is required');
       err.statusCode = 400;
       throw err;
     }
 
-    const updated = await notesService.updateNote(noteId, userId, req.body);
+    const updated = await notesService.updateNote(noteId, userId, updates);
     if (!updated) {
       const err = new Error('Note not found');
       err.statusCode = 404;
@@ -93,13 +133,8 @@ const updateNoteHandler = async (req, res, next) => {
 
 const deleteNoteHandler = async (req, res, next) => {
   try {
-    const userId = resolveUserId(req);
-    const noteId = Number(req.params.id);
-    if (Number.isNaN(noteId) || noteId <= 0) {
-      const err = new Error('Valid note id is required');
-      err.statusCode = 400;
-      throw err;
-    }
+    const userId = getAuthenticatedUserId(req);
+    const noteId = parseNoteId(req.params.id);
 
     const deleted = await notesService.deleteNote(noteId, userId);
     if (!deleted) {

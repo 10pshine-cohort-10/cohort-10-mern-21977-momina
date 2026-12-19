@@ -1,4 +1,5 @@
 const express = require('express');
+const { requireAuth } = require('../middleware/authMiddleware');
 const {
   createNoteHandler,
   getNotesHandler,
@@ -8,6 +9,8 @@ const {
 } = require('../controllers/notesController');
 
 const router = express.Router();
+
+router.use(requireAuth);
 
 router.post('/', createNoteHandler);
 router.get('/', getNotesHandler);

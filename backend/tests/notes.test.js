@@ -51,26 +51,16 @@ describe('Note Service Unit Tests', function () {
     const { expect } = await import('chai');
 
     // Case 1: Not found
-    pool.execute = async () => [[]];
+    pool.execute = async () => [{ affectedRows: 0 }];
     const missingResult = await noteService.updateNote(999, 1, { title: 'Updated' });
     expect(missingResult).to.equal(null);
 
-    // Case 2: Existing note updated
-    let callCount = 0;
+    // Case 2: Existing note updated (atomic UPDATE + SELECT updated row)
     pool.execute = async (sql) => {
+      if (sql.startsWith('UPDATE notes')) {
+        return [{ affectedRows: 1 }];
+      }
       if (sql.startsWith('SELECT id, user_id')) {
-        callCount += 1;
-        if (callCount === 1) {
-          return [[
-            {
-              id: 5,
-              user_id: 1,
-              title: 'Old Title',
-              content: 'Old Content',
-              is_pinned: 0,
-            },
-          ]];
-        }
         return [[
           {
             id: 5,
@@ -80,9 +70,6 @@ describe('Note Service Unit Tests', function () {
             is_pinned: 1,
           },
         ]];
-      }
-      if (sql.startsWith('UPDATE notes')) {
-        return [{ affectedRows: 1 }];
       }
       return [[]];
     };

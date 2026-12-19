@@ -2,13 +2,17 @@ const authService = require('../services/authService');
 
 const signupHandler = async (req, res, next) => {
   try {
-    const { name, email, password } = req.body;
+    const body = req.body || {};
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+
     if (!name || !email || !password) {
       const err = new Error('name, email, and password are required');
       err.statusCode = 400;
       throw err;
     }
-    if (String(password).length < 6) {
+    if (password.length < 6) {
       const err = new Error('Password must be at least 6 characters');
       err.statusCode = 400;
       throw err;
@@ -23,7 +27,10 @@ const signupHandler = async (req, res, next) => {
 
 const loginHandler = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
+    const body = req.body || {};
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+
     if (!email || !password) {
       const err = new Error('email and password are required');
       err.statusCode = 400;
@@ -37,7 +44,7 @@ const loginHandler = async (req, res, next) => {
   }
 };
 
-const logoutHandler = async (req, res) => {
+const logoutHandler = (req, res) => {
   res.status(200).json({ success: true, message: 'Logged out successfully' });
 };
 

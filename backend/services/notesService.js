@@ -38,25 +38,40 @@ const getNoteById = async (noteId, userId) => {
   return rows[0] || null;
 };
 
-const updateNote = async (noteId, userId, updates) => {
-  const existing = await getNoteById(noteId, userId);
-  if (!existing) {
-    return null;
+const updateNote = async (noteId, userId, updates = {}) => {
+  const setClauses = [];
+  const params = [];
+
+  if (updates.title !== undefined) {
+    setClauses.push('title = ?');
+    params.push(updates.title);
   }
 
-  const nextTitle = updates.title !== undefined ? updates.title : existing.title;
-  const nextContent = updates.content !== undefined ? updates.content : existing.content;
-  const nextPinned =
-    updates.is_pinned !== undefined
-      ? (updates.is_pinned ? 1 : 0)
-      : updates.isPinned !== undefined
-        ? (updates.isPinned ? 1 : 0)
-        : existing.is_pinned;
+  if (updates.content !== undefined) {
+    setClauses.push('content = ?');
+    params.push(updates.content);
+  }
 
-  await pool.execute(
-    'UPDATE notes SET title = ?, content = ?, is_pinned = ? WHERE id = ? AND user_id = ?',
-    [nextTitle, nextContent, nextPinned, noteId, userId]
+  const rawPinned = updates.is_pinned !== undefined ? updates.is_pinned : updates.isPinned;
+  if (rawPinned !== undefined) {
+    setClauses.push('is_pinned = ?');
+    params.push(rawPinned ? 1 : 0);
+  }
+
+  if (setClauses.length === 0) {
+    return getNoteById(noteId, userId);
+  }
+
+  params.push(noteId, userId);
+
+  const [result] = await pool.execute(
+    `UPDATE notes SET ${setClauses.join(', ')} WHERE id = ? AND user_id = ?`,
+    params
   );
+
+  if (result.affectedRows === 0) {
+    return null;
+  }
 
   return getNoteById(noteId, userId);
 };

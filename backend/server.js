@@ -10,6 +10,34 @@ const authRoutes = require('./routes/authRoutes');
 const app = express();
 const port = Number(process.env.PORT) || 5000;
 
+// Simple bounded in-memory rate limiter for login attempts
+const loginAttempts = new Map();
+const WINDOW_MS = 15 * 60 * 1000;
+const MAX_ATTEMPTS = 10;
+
+const loginRateLimiter = (req, res, next) => {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const key = `${ip}:${email}`;
+  const now = Date.now();
+
+  const entry = loginAttempts.get(key);
+  if (!entry || now - entry.windowStart > WINDOW_MS) {
+    loginAttempts.set(key, { windowStart: now, count: 1 });
+    return next();
+  }
+
+  if (entry.count >= MAX_ATTEMPTS) {
+    return res.status(429).json({
+      success: false,
+      message: 'Too many login attempts. Please try again later.',
+    });
+  }
+
+  entry.count += 1;
+  return next();
+};
+
 app.use(cors());
 app.use(express.json());
 app.use(
@@ -32,6 +60,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/notes', notesRoutes);
+app.use('/api/auth/login', loginRateLimiter);
 app.use('/api/auth', authRoutes);
 
 app.use((req, res) => {
@@ -44,6 +73,10 @@ app.use((req, res) => {
 app.use(errorHandler);
 
 if (require.main === module) {
+  if (!process.env.AUTH_SECRET || !String(process.env.AUTH_SECRET).trim()) {
+    logger.error('AUTH_SECRET environment variable is required to start the server');
+    process.exit(1);
+  }
   app.listen(port, () => {
     logger.info({ port }, 'Notes App backend server started');
   });
