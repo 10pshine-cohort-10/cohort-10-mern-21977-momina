@@ -3,13 +3,21 @@ const noteService = require('../services/notesService');
 
 describe('Note Service Unit Tests', function () {
   let originalExecute;
+  let previousSecret;
 
   beforeEach(function () {
+    previousSecret = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = 'test-secret-for-mocha';
     originalExecute = pool.execute;
   });
 
   afterEach(function () {
     pool.execute = originalExecute;
+    if (previousSecret === undefined) {
+      delete process.env.AUTH_SECRET;
+    } else {
+      process.env.AUTH_SECRET = previousSecret;
+    }
   });
 
   it('should create a note with normalized boolean isPinned flag', async function () {

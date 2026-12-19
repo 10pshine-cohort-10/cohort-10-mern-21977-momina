@@ -27,14 +27,18 @@ const verifyPassword = (password, storedHash) => {
   return crypto.timingSafeEqual(derivedBuffer, keyBuffer);
 };
 
-const signToken = (payload) => {
-  const secret = getTokenSecret();
+const signTokenWithSecret = (payload, secret) => {
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto
     .createHmac('sha256', secret)
     .update(encodedPayload)
     .digest('base64url');
   return `${encodedPayload}.${signature}`;
+};
+
+const signToken = (payload) => {
+  const secret = getTokenSecret();
+  return signTokenWithSecret(payload, secret);
 };
 
 const verifyToken = (token) => {
@@ -59,6 +63,7 @@ const verifyToken = (token) => {
 };
 
 const registerUser = async ({ name, email, password }) => {
+  const secret = getTokenSecret(); // Fail before any DB write
   const normalizedName = String(name).trim();
   const normalizedEmail = String(email).trim().toLowerCase();
 
@@ -86,15 +91,19 @@ const registerUser = async ({ name, email, password }) => {
   };
 
   logger.info({ userId: user.id, email: user.email }, 'New user registered');
-  const token = signToken({
-    userId: user.id,
-    email: user.email,
-    exp: Date.now() + 24 * 60 * 60 * 1000,
-  });
+  const token = signTokenWithSecret(
+    {
+      userId: user.id,
+      email: user.email,
+      exp: Date.now() + 24 * 60 * 60 * 1000,
+    },
+    secret
+  );
   return { user, token };
 };
 
 const loginUser = async ({ email, password }) => {
+  const secret = getTokenSecret(); // Fail before issuing/returning login response
   const normalizedEmail = String(email).trim().toLowerCase();
   const [rows] = await pool.execute(
     'SELECT id, name, email, password_hash FROM users WHERE email = ?',
@@ -109,11 +118,14 @@ const loginUser = async ({ email, password }) => {
   }
 
   logger.info({ userId: userRow.id }, 'User logged in');
-  const token = signToken({
-    userId: userRow.id,
-    email: userRow.email,
-    exp: Date.now() + 24 * 60 * 60 * 1000,
-  });
+  const token = signTokenWithSecret(
+    {
+      userId: userRow.id,
+      email: userRow.email,
+      exp: Date.now() + 24 * 60 * 60 * 1000,
+    },
+    secret
+  );
 
   return {
     user: {
