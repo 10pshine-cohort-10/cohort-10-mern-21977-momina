@@ -24,19 +24,6 @@ const pruneExpiredAttempts = (now) => {
   }
 };
 
-const enforceMapBound = (key, value) => {
-  if (loginAttempts.has(key)) {
-    loginAttempts.delete(key);
-  }
-  loginAttempts.set(key, value);
-
-  while (loginAttempts.size > MAX_TRACKED_KEYS) {
-    const oldestKey = loginAttempts.keys().next().value;
-    if (oldestKey === undefined) break;
-    loginAttempts.delete(oldestKey);
-  }
-};
-
 const cleanupTimer = setInterval(() => {
   pruneExpiredAttempts(Date.now());
 }, WINDOW_MS);
@@ -49,24 +36,28 @@ const loginRateLimiter = (req, res, next) => {
   const now = Date.now();
 
   const entry = loginAttempts.get(key);
-  if (!entry || now - entry.windowStart > WINDOW_MS) {
-    if (loginAttempts.size >= MAX_TRACKED_KEYS) {
-      pruneExpiredAttempts(now);
+  if (entry && now - entry.windowStart <= WINDOW_MS) {
+    if (entry.count >= MAX_ATTEMPTS) {
+      return res.status(429).json({
+        success: false,
+        message: 'Too many login attempts. Please try again later.',
+      });
     }
-    enforceMapBound(key, { windowStart: now, count: 1 });
+    entry.count += 1;
     return next();
   }
 
-  if (entry.count >= MAX_ATTEMPTS) {
-    enforceMapBound(key, entry);
-    return res.status(429).json({
-      success: false,
-      message: 'Too many login attempts. Please try again later.',
-    });
+  if (!entry && loginAttempts.size >= MAX_TRACKED_KEYS) {
+    pruneExpiredAttempts(now);
+    if (loginAttempts.size >= MAX_TRACKED_KEYS) {
+      return res.status(429).json({
+        success: false,
+        message: 'Too many login attempts. Please try again later.',
+      });
+    }
   }
 
-  entry.count += 1;
-  enforceMapBound(key, entry);
+  loginAttempts.set(key, { windowStart: now, count: 1 });
   return next();
 };
 
