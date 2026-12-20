@@ -10,22 +10,27 @@ const authRoutes = require('./routes/authRoutes');
 const app = express();
 const port = Number(process.env.PORT) || 5000;
 
-// Bounded in-memory rate limiter for login attempts (prevents CWE-770 unbounded growth)
+// Bounded in-memory rate limiter for login attempts (prevents CWE-770 & email rotation exhaustion)
 const loginAttempts = new Map();
+const ipNewKeyAttempts = new Map();
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 10;
+const MAX_NEW_KEYS_PER_IP = 20;
 const MAX_TRACKED_KEYS = 10000;
+const MAX_TRACKED_IPS = 10000;
 
-const pruneExpiredAttempts = (now) => {
-  for (const [key, entry] of loginAttempts.entries()) {
+const pruneExpiredMap = (map, now) => {
+  for (const [key, entry] of map.entries()) {
     if (now - entry.windowStart > WINDOW_MS) {
-      loginAttempts.delete(key);
+      map.delete(key);
     }
   }
 };
 
 const cleanupTimer = setInterval(() => {
-  pruneExpiredAttempts(Date.now());
+  const now = Date.now();
+  pruneExpiredMap(loginAttempts, now);
+  pruneExpiredMap(ipNewKeyAttempts, now);
 }, WINDOW_MS);
 cleanupTimer.unref();
 
@@ -47,8 +52,32 @@ const loginRateLimiter = (req, res, next) => {
     return next();
   }
 
-  if (!entry && loginAttempts.size >= MAX_TRACKED_KEYS) {
-    pruneExpiredAttempts(now);
+  // Per-IP cap on allocating new ip:email keys
+  let ipEntry = ipNewKeyAttempts.get(ip);
+  if (!ipEntry || now - ipEntry.windowStart > WINDOW_MS) {
+    if (ipNewKeyAttempts.size >= MAX_TRACKED_IPS) {
+      pruneExpiredMap(ipNewKeyAttempts, now);
+      if (ipNewKeyAttempts.size >= MAX_TRACKED_IPS) {
+        return res.status(429).json({
+          success: false,
+          message: 'Too many login attempts. Please try again later.',
+        });
+      }
+    }
+    ipEntry = { windowStart: now, count: 1 };
+    ipNewKeyAttempts.set(ip, ipEntry);
+  } else {
+    if (ipEntry.count >= MAX_NEW_KEYS_PER_IP) {
+      return res.status(429).json({
+        success: false,
+        message: 'Too many login attempts. Please try again later.',
+      });
+    }
+    ipEntry.count += 1;
+  }
+
+  if (loginAttempts.size >= MAX_TRACKED_KEYS) {
+    pruneExpiredMap(loginAttempts, now);
     if (loginAttempts.size >= MAX_TRACKED_KEYS) {
       return res.status(429).json({
         success: false,
